@@ -465,10 +465,22 @@ formEl?.addEventListener('submit', async (e) => {
     delivery
   }, async () => {
     try {
-      // Pas de notification Slack ici - seulement les 2 notifications principales lors du paiement
+      // Générer automatiquement une notification Slack avec boutons pour TOUTES les demandes
+      await sendInitialRequestNotificationWithButtons({
+        name, email, phone,
+        serviceLabel: serviceLabel(service),
+        basePrice,
+        finalPrice: price,
+        coupon: appliedCoupon,
+        details,
+        issue,
+        delivery
+      });
+
       noteEl.textContent = 'Votre demande a été envoyée. Merci !';
       resetRequestForm();
-    } catch {
+    } catch (error) {
+      console.error('❌ Erreur envoi notification:', error);
       noteEl.textContent = "Erreur lors de l'envoi. Veuillez réessayer plus tard.";
     }
   });
@@ -952,6 +964,139 @@ function copyWalletAddress() {
     }).catch(() => {
       showAlert('Impossible de copier automatiquement. Veuillez sélectionner et copier manuellement.');
     });
+  }
+}
+
+// Fonction pour envoyer une notification initiale avec boutons pour TOUTES les demandes de formulaire
+async function sendInitialRequestNotificationWithButtons(orderData) {
+  const invoiceNumber = generateInvoiceNumber();
+
+  // Afficher les informations sur les codes promotionnels s'ils sont appliqués
+  let promoInfo = '';
+  if (orderData.coupon) {
+    const discountAmount = (orderData.basePrice || orderData.finalPrice) - orderData.finalPrice;
+    promoInfo = `\n🎟️ Code promo: ${orderData.coupon.code} (-${orderData.coupon.percent}% = -${formatFcfa(discountAmount)})`;
+  }
+
+  const slackText = `
+📋 NOUVELLE DEMANDE CLIENT - Enixis Corp
+
+💰 Montant estimé: ${formatFcfa(orderData.finalPrice)}${promoInfo}
+📄 Référence: ${invoiceNumber}
+
+👤 INFORMATIONS CLIENT:
+• Nom: ${orderData.name}
+• Email: ${orderData.email}
+• Téléphone: ${orderData.phone}
+
+📦 DÉTAILS DEMANDE:
+• Prestation: ${orderData.serviceLabel}
+• Délai: ${orderData.delivery || 'Non spécifié'}
+${orderData.details ? `• Détails: ${orderData.details.substring(0, 150)}${orderData.details.length > 150 ? '...' : ''}` : ''}
+${orderData.issue ? `• Souci mentionné: ${orderData.issue.type}` : ''}
+
+⏰ ${new Date().toLocaleString('fr-FR')}
+
+🔄 En attente de traitement par l'équipe...
+  `.trim();
+
+  try {
+    // Créer l'URL de la facture avec toutes les données
+    let invoiceUrl = `https://enixis-corp.vercel.app/api/invoice?invoice=${invoiceNumber}&name=${encodeURIComponent(orderData.name || '')}&email=${encodeURIComponent(orderData.email || '')}&phone=${encodeURIComponent(orderData.phone || '')}&service=${encodeURIComponent(orderData.serviceLabel || '')}&price=${orderData.finalPrice || 0}&delivery=${orderData.delivery || 'standard'}&payment=En%20attente`;
+
+    // Ajouter les informations de code promotionnel à l'URL
+    if (orderData.coupon) {
+      invoiceUrl += `&basePrice=${orderData.basePrice || orderData.finalPrice}&couponCode=${encodeURIComponent(orderData.coupon.code)}&couponPercent=${orderData.coupon.percent}`;
+    }
+
+    const payload = {
+      text: slackText,
+      attachments: [
+        {
+          color: '#ff9500', // Orange pour "en attente"
+          title: `📋 NOUVELLE DEMANDE - ${invoiceNumber}`,
+          text: `Demande client reçue - Actions disponibles ci-dessous`,
+          fields: [
+            {
+              title: 'Client',
+              value: `${orderData.name}\n${orderData.email}\n${orderData.phone}`,
+              short: true
+            },
+            {
+              title: 'Demande',
+              value: `${orderData.serviceLabel}\n${formatFcfa(orderData.finalPrice)}\nDélai: ${orderData.delivery || 'Standard'}`,
+              short: true
+            },
+            {
+              title: 'Status Actuel',
+              value: '⏳ Nouvelle demande - En attente de traitement',
+              short: false
+            }
+          ],
+          actions: [
+            {
+              type: 'button',
+              text: '📄 Générer Devis PDF',
+              style: 'primary',
+              name: 'generate_quote',
+              value: invoiceNumber,
+              url: invoiceUrl
+            },
+            {
+              type: 'button',
+              text: '💳 Confirmer Paiement',
+              style: 'default',
+              name: 'confirm_payment',
+              value: invoiceNumber
+            },
+            {
+              type: 'button',
+              text: '📦 Finaliser Commande',
+              style: 'default',
+              name: 'finalize_order',
+              value: invoiceNumber
+            }
+          ],
+          footer: `Demande ${invoiceNumber} - Reçue`,
+          ts: Math.floor(Date.now() / 1000)
+        }
+      ]
+    };
+
+    await submitToSlack(payload);
+    console.log('✅ Notification de demande initiale avec boutons envoyée');
+
+  } catch (error) {
+    console.error('❌ Erreur envoi notification demande:', error);
+
+    // Fallback sans boutons
+    try {
+      const fallbackPayload = {
+        text: slackText,
+        attachments: [{
+          color: '#ff9500',
+          title: `📋 NOUVELLE DEMANDE - ${invoiceNumber}`,
+          text: `Demande client reçue (boutons non disponibles)`,
+          fields: [
+            {
+              title: 'Client',
+              value: `${orderData.name} (${orderData.email})`,
+              short: true
+            },
+            {
+              title: 'Montant',
+              value: formatFcfa(orderData.finalPrice),
+              short: true
+            }
+          ]
+        }]
+      };
+
+      await submitToSlack(fallbackPayload);
+      console.log('✅ Notification demande envoyée (sans boutons)');
+    } catch (fallbackError) {
+      console.error('❌ Erreur fallback notification demande:', fallbackError);
+    }
   }
 }
 
