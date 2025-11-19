@@ -38,7 +38,6 @@
     "dependencies": {
         "crypto": "^1.0.1"
     },
-    "devDependencies": {},
     "features": {
         "payment_system": "Flooz, Mixx by Yas, Cryptomonnaies",
         "notifications": "Slack avec boutons interactifs",
